@@ -73,7 +73,36 @@ func main() {
 
 	// TODO 15: inicializar chordNodo con sucesor y predecesor calculados
 	// a partir de NODO_ID y PEERS (IDs ordenados en el anillo 0-255).
-	chordNodo = nil // STUB
+	// Agregamos nuestro propio nodo inicial al mapa de configuración estática PEERS
+	pares[idNum] = miDireccion
+
+	var idsPEERS []int
+	for id := range pares {
+		idsPEERS = append(idsPEERS, id)
+	}
+	sort.Ints(idsPEERS)
+
+	nPeers := len(idsPEERS)
+	miIdx := 0
+	for i, v := range idsPEERS {
+		if v == idNum {
+			miIdx = i
+			break
+		}
+	}
+
+	// Calculamos vecinos estáticos iniciales usando aritmética modular sobre el slice
+	idPredInicial := idsPEERS[(miIdx-1+nPeers)%nPeers]
+	idSucInicial := idsPEERS[(miIdx+1)%nPeers]
+
+	chordNodo = dht.NuevoNodo(
+		idNum,
+		miDireccion,
+		pares[idSucInicial],
+		idSucInicial,
+		pares[idPredInicial],
+		idPredInicial,
+	)
 
 	// Endpoints HTTP
 	http.HandleFunc("/estado", manejadorEstado)
@@ -120,23 +149,82 @@ func parsearPares(peersEnv string) map[int]string {
 // Debe crear un listener TCP en puertoRPC, registrar un servicio RPC
 // que maneje intercambios de Gossip y lookups de DHT, y atender conexiones.
 func iniciarRPC() {
-	// COMPLETAR
+	sg := &gossip.ServicioGossip{Nodo: gossipNodo}
+	sc := &dht.ServicioChord{Nodo: chordNodo}
+
+	err := rpc.Register(sg)
+	if err != nil {
+		log.Fatalf("Error registrando servicio RPC Gossip: %v", err)
+	}
+	err = rpc.Register(sc)
+	if err != nil {
+		log.Fatalf("Error registrando servicio RPC Chord: %v", err)
+	}
+
+	rpc.HandleHTTP()
+
+	listener, err := net.Listen("tcp", ":"+puertoRPC)
+	if err != nil {
+		log.Fatalf("Error en listener RPC TCP: %v", err)
+	}
+
+	err = http.Serve(listener, nil)
+	if err != nil {
+		log.Fatalf("Error sirviendo peticiones RPC: %v", err)
+	}
 }
 
 // TODO 17: Implementar bucleAntiEntropia.
 // Cada 5 segundos, obtener un par con gossipNodo.AntiEntropia().
 // Si hay par, conectarse via RPC, intercambiar miembros y fusionar.
 func bucleAntiEntropia() {
-	// COMPLETAR
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		destino := gossipNodo.AntiEntropia()
+		if destino == "" {
+			continue
+		}
+
+		cliente, err := rpc.DialHTTP("tcp", destino)
+		if err != nil {
+			continue
+		}
+
+		req := gossip.Intercambio{
+			Remitente: miDireccion,
+			Miembros:  gossipNodo.ObtenerMiembros(),
+		}
+		var resp gossip.Intercambio
+
+		err = cliente.Call("ServicioGossip.Intercambiar", req, &resp)
+		if err == nil {
+			gossipNodo.FusionarMiembros(resp.Miembros)
+		}
+		cliente.Close()
+	}
 }
 
 // TODO 18: Implementar manejadorEstado.
 // GET /estado devuelve JSON con node_id, miembros y finger_table.
 func manejadorEstado(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	// Convertimos los targets de la Finger Table de Chord a slices legibles de strings
+	var fingers []string
+	if chordNodo != nil {
+		for i := 0; i < 3; i++ {
+			if chordNodo.FingerTable[i] != "" {
+				fingers = append(fingers, fmt.Sprintf("FT[%d]=%s (ID:%d)", i, chordNodo.FingerTable[i], chordNodo.FingerTableIDs[i]))
+			}
+		}
+	}
+
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"node_id":      idNodo,
 		"miembros":     gossipNodo.ObtenerMiembros(),
-		"finger_table": []string{}, // STUB
+		"finger_table": fingers,
 	})
 }
 
@@ -145,16 +233,80 @@ func manejadorEstado(w http.ResponseWriter, r *http.Request) {
 // Si el nodo es responsable (chordNodo.EsResponsable), almacenar localmente.
 // Si no, reenviar al sucesor via RPC.
 func manejadorAlmacenar(w http.ResponseWriter, r *http.Request) {
-	// STUB
-	w.WriteHeader(http.StatusNotImplemented)
+	if r.Method != http.MethodPost {
+		http.Error(w, "Método no permitido", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var solicitud struct {
+		Clave int    `json:"clave"`
+		Valor string `json:"valor"`
+	}
+
+	err := json.NewDecoder(r.Body).Decode(&solicitud)
+	if err != nil {
+		http.Error(w, "JSON inválido", http.StatusBadRequest)
+		return
+	}
+
+	args := dht.ArgsStore{
+		Clave: solicitud.Clave,
+		Valor: solicitud.Valor,
+	}
+	var resp dht.RespStore
+
+	// Delegamos la validación o el ruteo directo en cadena a la interfaz del ServicioChord RPC
+	sc := &dht.ServicioChord{Nodo: chordNodo}
+	err = sc.Almacenar(args, &resp)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Falla interna en almacenamiento Chord: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":               "exito",
+		"clave_guardada":       solicitud.Clave,
+		"responsable_id":       resp.NodoID,
+		"responsable_endpoint": resp.NodoResponsable,
+	})
 }
 
 // TODO 20: Implementar manejadorBuscar.
 // GET /buscar?clave=X
 // Si responsable, devolver valor. Si no, reenviar o redirigir.
 func manejadorBuscar(w http.ResponseWriter, r *http.Request) {
-	// STUB
-	w.WriteHeader(http.StatusNotImplemented)
+	if r.Method != http.MethodGet {
+		http.Error(w, "Método no permitido", http.StatusMethodNotAllowed)
+		return
+	}
+
+	claveStr := r.URL.Query().Get("clave")
+	clave, err := strconv.Atoi(claveStr)
+	if err != nil {
+		http.Error(w, "El parámetro 'clave' numérico es requerido", http.StatusBadRequest)
+		return
+	}
+
+	args := dht.ArgsLookup{Clave: clave}
+	var resp dht.RespLookup
+
+	// Usamos el servicio Chord para que aplique Lookup distribuido por Finger Table
+	sc := &dht.ServicioChord{Nodo: chordNodo}
+	err = sc.Obtener(args, &resp)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("Error en Lookup de red Chord: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"clave":          clave,
+		"encontrado":     resp.Encontrado,
+		"valor":          resp.Valor,
+		"responsable_id": resp.NodoID,
+		"nodo_atendido":  resp.NodoResponsable,
+	})
 }
 
 // bucleEstabilizacionChord recalcula el anillo Chord cada 10 segundos.
