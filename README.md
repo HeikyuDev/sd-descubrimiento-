@@ -8,9 +8,8 @@ Nodo que ejecuta Gossip (membresía P2P) + DHT Chord (lookup distribuido) simult
 
 ## Integrantes
 
-- Apellidos y Nombres 1
-- Apellidos y Nombres 2
-- Apellidos y Nombres 3
+- Gallo Guillermo Ariel
+- Pedernera Theisen Nahuel Thomas
 
 ## Ejecucion
 
@@ -82,11 +81,18 @@ curl http://localhost:8080/estado
 
 ## Requisitos completados
 
-- [ ] TODO 1-7: Gossip - membresia, anti-entropia (`pkg/gossip/nodo.go`)
-- [ ] TODO 8-14: DHT - finger table, lookup (`pkg/dht/chord.go`)
-- [ ] TODO 15-20: Nodo HTTP + RPC (`cmd/nodo/main.go`)
-- [ ] Docker Compose con 5 nodos
+- [x] TODO 1-7: Gossip - membresia, anti-entropia (`pkg/gossip/nodo.go`)
+- [x] TODO 8-14: DHT - finger table, lookup (`pkg/dht/chord.go`)
+- [x] TODO 15-20: Nodo HTTP + RPC (`cmd/nodo/main.go`)
+- [x] Docker Compose con 5 nodos
 
-## Captura de ejecución
+## Capturas de ejecución
 
-_(Adjuntar log mostrando convergencia de Gossip y lookups en DHT)_
+### 1. Inicialización de los procesos del clúster mediante Docker Compose (Logs)
+![Inicialización Clúster](./img/img2.jpeg)
+
+### 2. Inspección del JSON de estado interno del Nodo y convergencia de membresía (Gossip)
+![Estado del Nodo](./img/img1.jpeg)
+
+### 3. Almacenamiento distribuido con reenvío cross-nodo (Forwarding por Finger Table)
+![Prueba de Forwarding RPC](./img/img3.jpeg)
