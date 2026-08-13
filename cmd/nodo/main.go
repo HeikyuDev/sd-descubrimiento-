@@ -57,7 +57,7 @@ func main() {
 	if seed != "" {
 		// Resolver la Direccion canónica del seed via Identificarse para
 		// evitar duplicados en la membresía. Si falla, usar el seed crudo.
-		c, err := rpc.Dial("tcp", seed)
+		c, err := rpc.DialHTTP("tcp", seed)
 		if err == nil {
 			var ri gossip.RespIdentificacion
 			if c.Call("ServicioGossip.Identificarse", gossip.ArgsVacio{}, &ri) == nil && ri.Direccion != "" {
@@ -329,7 +329,7 @@ func bucleEstabilizacionChord() {
 			if dir == miDireccion {
 				continue
 			}
-			c, err := rpc.Dial("tcp", dir)
+			c, err := rpc.DialHTTP("tcp", dir)
 			if err != nil {
 				continue
 			}
